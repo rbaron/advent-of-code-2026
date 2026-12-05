@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 #[derive(Debug, Clone, Copy)]
 enum Op {
@@ -46,24 +46,31 @@ fn apply(n: i32, op: Op) -> i32 {
 fn all_numbers(
     n: i32,
     ops: &Vec<Op>,
-    max_pushes: Option<usize>,
+    max_steps: Option<usize>,
     seen: &mut HashSet<(i32, usize)>,
-) -> Vec<i32> {
-    if let Some(0) = max_pushes {
-        return vec![n];
-    }
-    let cache_key = (n, if let Some(p) = max_pushes { p } else { 0 });
-    if seen.contains(&cache_key) {
-        return vec![n];
-    }
-    seen.insert(cache_key);
-    let mut v = Vec::new();
-    for op in ops {
-        for sub_n in all_numbers(apply(n, *op), ops, max_pushes.map(|n| n - 1), &mut *seen) {
-            v.push(sub_n);
+) -> HashSet<i32> {
+    let mut seen: HashSet<i32> = HashSet::new();
+
+    // n, steps.
+    let mut q: VecDeque<(i32, usize)> = VecDeque::from([(n, 0)]);
+
+    while !q.is_empty() {
+        let (n, steps) = q.pop_front().unwrap();
+
+        if max_steps == Some(steps - 1) {
+            break;
+        }
+
+        if seen.contains(&n) {
+            continue;
+        }
+        seen.insert(n);
+
+        for op in ops {
+            q.push_back((apply(n, *op), steps + 1));
         }
     }
-    v
+    seen
 }
 
 fn main() {
