@@ -51,14 +51,12 @@ fn dst(a: &Pos, b: &Pos) -> usize {
 fn a_star(start: &Pos, goal: &Pos, grid: &Grid) -> usize {
     let mut open: HashSet<Pos> = HashSet::from([*start]);
 
-    let h = |p| dst(p, goal);
-
-    fn hh(p: &Pos, goal: &Pos) -> usize {
+    fn h(p: &Pos, goal: &Pos) -> usize {
         dst(p, goal)
     }
 
     let mut g_score = HashMap::from([(*start, 0usize)]);
-    let mut f_score = HashMap::from([(*start, h(start))]);
+    let mut f_score = HashMap::from([(*start, h(start, goal))]);
 
     let mut came_from = HashMap::new();
 
@@ -73,7 +71,7 @@ fn a_star(start: &Pos, goal: &Pos, grid: &Grid) -> usize {
     while !open.is_empty() {
         let current = open
             .iter()
-            .min_by_key(|p| f_score.get(p).unwrap_or(&usize::MAX))
+            .min_by_key(|p| f_score.get(&p).unwrap_or(&usize::MAX))
             .unwrap()
             .clone();
 
@@ -95,13 +93,87 @@ fn a_star(start: &Pos, goal: &Pos, grid: &Grid) -> usize {
                 .unwrap_or(&usize::MAX)
                 .saturating_add(1);
 
-            let hn = hh(&n, &goal);
+            let hn = h(&n, goal);
             if tent_score < *g_score.get(&n).unwrap_or(&usize::MAX) {
                 // Count steps.
                 came_from.insert(n, current);
                 g_score.insert(n.clone(), tent_score);
                 f_score.insert(n.clone(), tent_score + hn);
                 open.insert(n);
+            }
+        }
+    }
+    0
+}
+
+fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
+    // What's a good heuristic?
+    fn h(ps: &Vec<Pos>, gs: &Vec<Pos>) -> usize {
+        // ps.iter().zip(gs).map(|(p, g)| dst(p, g)).sum()
+        ps.iter().zip(gs).map(|(p, g)| dst(p, g)).max().unwrap()
+    }
+
+    fn count_steps(
+        ps: &Vec<Pos>,
+        starts: &Vec<Pos>,
+        came_from: &HashMap<Vec<Pos>, Vec<Pos>>,
+    ) -> usize {
+        if ps == starts {
+            0
+        } else {
+            1 + count_steps(came_from.get(ps).unwrap(), starts, came_from)
+        }
+    }
+
+    let mut open: HashSet<Vec<Pos>> = HashSet::from([starts.clone()]);
+
+    let mut g_score = HashMap::from([(starts.clone(), 0usize)]);
+    let mut f_score = HashMap::from([(starts.clone(), h(starts, goals))]);
+
+    let mut came_from = HashMap::new();
+
+    while !open.is_empty() {
+        let current = open
+            .iter()
+            .min_by_key(|p| f_score.get(*p).unwrap_or(&usize::MAX))
+            .unwrap()
+            .clone();
+
+        if &current == goals {
+            // println!("Found!");
+            return count_steps(&current, starts, &came_from);
+        }
+
+        open.remove(&current);
+
+        // for n in neighbors(&current) {
+        //     let nc = *grid.get(&n).unwrap_or(&'#');
+        //     if nc == '#' {
+        //         continue;
+        //     }
+        for delta in neighbor_deltas() {
+            let mut ns = Vec::new();
+            for r in current.iter() {
+                match (r + delta, *grid.get(&(r + delta)).unwrap_or(&'#')) {
+                    // Blocked, use last pos.
+                    (_, '#') => ns.push(r.clone()),
+                    (new_r, _) => ns.push(new_r),
+                    _ => panic!(),
+                }
+            }
+
+            let tent_score = g_score
+                .get(&current)
+                .unwrap_or(&usize::MAX)
+                .saturating_add(1);
+
+            let hn = h(&ns, &goals);
+            if tent_score < *g_score.get(&ns).unwrap_or(&usize::MAX) {
+                // Count steps.
+                came_from.insert(ns.clone(), current.clone());
+                g_score.insert(ns.clone(), tent_score);
+                f_score.insert(ns.clone(), tent_score + hn);
+                open.insert(ns);
             }
         }
     }
@@ -166,26 +238,27 @@ fn main() {
     let filename = std::env::args().nth(1).unwrap();
     let contents = std::fs::read_to_string(&filename).unwrap();
 
-    let mut prod: usize = 1;
-    for blk in contents.split("\n\n") {
-        let (g, robots, goals) = parse_grid(blk);
-        let sum = robots
-            .iter()
-            .zip(goals)
-            .map(|(r, goal)| a_star(r, &goal, &g))
-            .sum::<usize>();
-        prod *= sum as usize;
-    }
-
     // let mut prod: usize = 1;
-    // for blk in contents.split("\n\n").skip(0) {
-    //     let (g, robots) = parse_grid(blk);
-    //     let steps = multisearch(&robots, &g);
-    //     println!("Steps: {steps}");
-    //     return;
-    //     // let sum = robots.iter().map(|r| search(r, &g)).sum::<i32>();
-    //     // prod *= sum as usize;
+    // for blk in contents.split("\n\n") {
+    //     let (g, robots, goals) = parse_grid(blk);
+    //     let sum = robots
+    //         .iter()
+    //         .zip(goals)
+    //         .map(|(r, goal)| a_star(r, &goal, &g))
+    //         .sum::<usize>();
+    //     prod *= sum as usize;
     // }
 
-    println!("{}", prod);
+    let mut prod: usize = 1;
+    for blk in contents.split("\n\n").skip(0) {
+        let (g, robots, goals) = parse_grid(blk);
+        // let steps = multisearch(&robots, &g);
+        let steps = multi_a_star(&robots, &goals, &g);
+        println!("Steps: {steps}");
+        // return;
+        // let sum = robots.iter().map(|r| search(r, &g)).sum::<i32>();
+        // prod *= sum as usize;
+    }
+
+    // println!("{}", prod);
 }
