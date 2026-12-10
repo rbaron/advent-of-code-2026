@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap},
+};
 
 use num_complex::Complex;
 
@@ -32,55 +35,32 @@ fn neighbors(pos: &Pos) -> [Pos; 4] {
     neighbor_deltas().map(|d| pos + d)
 }
 
-fn print_grid(g: &Grid) {
-    let ymax = g.keys().map(|k| k.re).max().unwrap();
-    let xmax = g.keys().map(|k| k.im).max().unwrap();
-    for y in 0..=ymax {
-        for x in 0..=xmax {
-            print!("{}", g.get(&Pos::new(y, x)).unwrap());
-        }
-        println!();
-    }
-}
-
 fn dst(a: &Pos, b: &Pos) -> usize {
     ((a.re - b.re).abs() + (a.im - b.im).abs()) as usize
 }
 
 // Ported shamelessly from https://en.wikipedia.org/wiki/A*_search_algorithm.
 fn a_star(start: &Pos, goal: &Pos, grid: &Grid) -> usize {
-    let mut open: HashSet<Pos> = HashSet::from([*start]);
-
+    // let mut open: HashSet<Pos> = HashSet::from([*start]);
     fn h(p: &Pos, goal: &Pos) -> usize {
         dst(p, goal)
     }
 
     let mut g_score = HashMap::from([(*start, 0usize)]);
-    let mut f_score = HashMap::from([(*start, h(start, goal))]);
 
-    let mut came_from = HashMap::new();
+    let mut open = BinaryHeap::from([Reverse((
+        // f
+        h(start, goal),
+        // (y, x)
+        (start.re, start.im),
+    ))]);
 
-    fn count_steps(p: &Pos, start: &Pos, came_from: &HashMap<Pos, Pos>) -> usize {
-        if p == start {
-            0
-        } else {
-            1 + count_steps(came_from.get(p).unwrap(), start, came_from)
-        }
-    }
-
-    while !open.is_empty() {
-        let current = open
-            .iter()
-            .min_by_key(|p| f_score.get(&p).unwrap_or(&usize::MAX))
-            .unwrap()
-            .clone();
+    while let Some(Reverse((_f, (y, x)))) = open.pop() {
+        let current = Pos::new(y, x);
 
         if &current == goal {
-            // println!("Found!");
-            return count_steps(&current, start, &came_from);
+            return *g_score.get(goal).unwrap();
         }
-
-        open.remove(&current);
 
         for n in neighbors(&current) {
             let nc = *grid.get(&n).unwrap_or(&'#');
@@ -95,11 +75,13 @@ fn a_star(start: &Pos, goal: &Pos, grid: &Grid) -> usize {
 
             let hn = h(&n, goal);
             if tent_score < *g_score.get(&n).unwrap_or(&usize::MAX) {
-                // Count steps.
-                came_from.insert(n, current);
                 g_score.insert(n.clone(), tent_score);
-                f_score.insert(n.clone(), tent_score + hn);
-                open.insert(n);
+                open.push(Reverse((
+                    // f
+                    tent_score + hn,
+                    // (y, x)
+                    (n.re, n.im),
+                )))
             }
         }
     }
@@ -107,6 +89,7 @@ fn a_star(start: &Pos, goal: &Pos, grid: &Grid) -> usize {
 }
 
 fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
+    let mut cache = HashMap::new();
     // What's a good heuristic? Excellent question...
     fn h(
         ps: &Vec<Pos>,
@@ -139,46 +122,23 @@ fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
             .unwrap()
     }
 
-    fn count_steps(
-        ps: &Vec<Pos>,
-        starts: &Vec<Pos>,
-        came_from: &HashMap<Vec<Pos>, Vec<Pos>>,
-    ) -> usize {
-        if ps == starts {
-            0
-        } else {
-            1 + count_steps(came_from.get(ps).unwrap(), starts, came_from)
-        }
-    }
-
-    let mut cache = HashMap::new();
-
-    let mut open: HashSet<Vec<Pos>> = HashSet::from([starts.clone()]);
+    let mut open = BinaryHeap::from([Reverse((
+        // f.
+        h(starts, goals, grid, &mut cache),
+        // (y, x).
+        starts
+            .iter()
+            .map(|p| (p.re, p.im))
+            .collect::<Vec<(i32, i32)>>(),
+    ))]);
 
     let mut g_score = HashMap::from([(starts.clone(), 0usize)]);
-    let mut f_score = HashMap::from([(starts.clone(), h(starts, goals, grid, &mut cache))]);
 
-    let mut came_from = HashMap::new();
-
-    let mut seen = HashSet::new();
-
-    while !open.is_empty() {
-        let current = open
-            .iter()
-            .min_by_key(|p| f_score.get(*p).unwrap_or(&usize::MAX))
-            .unwrap()
-            .clone();
-
+    while let Some(Reverse((_f, current))) = open.pop() {
+        let current: Vec<Pos> = current.into_iter().map(|(y, x)| Pos::new(y, x)).collect();
         if &current == goals {
-            return count_steps(&current, starts, &came_from);
+            return *g_score.get(goals).unwrap();
         }
-
-        open.remove(&current);
-
-        if seen.contains(&current) {
-            continue;
-        }
-        seen.insert(current.clone());
 
         for delta in neighbor_deltas() {
             let mut ns = Vec::new();
@@ -187,7 +147,6 @@ fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
                     // Blocked, use last pos.
                     (_, '#') => ns.push(r.clone()),
                     (new_r, _) => ns.push(new_r),
-                    _ => panic!(),
                 }
             }
 
@@ -198,11 +157,12 @@ fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
 
             let hn = h(&ns, &goals, grid, &mut cache);
             if tent_score < *g_score.get(&ns).unwrap_or(&usize::MAX) {
-                // Count steps.
-                came_from.insert(ns.clone(), current.clone());
                 g_score.insert(ns.clone(), tent_score);
-                f_score.insert(ns.clone(), tent_score + hn);
-                open.insert(ns);
+                open.push(Reverse((
+                    // f.
+                    tent_score + hn,
+                    ns.iter().map(|p| (p.re, p.im)).collect::<Vec<(i32, i32)>>(),
+                )));
             }
         }
     }
@@ -222,9 +182,7 @@ fn main() {
             .zip(&goals)
             .map(|(r, goal)| a_star(r, &goal, &g))
             .sum::<usize>();
-        dbg!(steps_pt1);
         let steps_pt2 = multi_a_star(&robots, &goals, &g);
-        dbg!(steps_pt2);
         prod_pt1 *= steps_pt1;
         prod_pt2 *= steps_pt2;
     }
