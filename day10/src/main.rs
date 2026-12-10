@@ -107,10 +107,36 @@ fn a_star(start: &Pos, goal: &Pos, grid: &Grid) -> usize {
 }
 
 fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
-    // What's a good heuristic?
-    fn h(ps: &Vec<Pos>, gs: &Vec<Pos>) -> usize {
+    // What's a good heuristic? Excellent question...
+    fn h(
+        ps: &Vec<Pos>,
+        gs: &Vec<Pos>,
+        grid: &Grid,
+        cache: &mut HashMap<(Pos, Pos), usize>,
+    ) -> usize {
+        // My first naive attempt: this returns incorrect and random results.
         // ps.iter().zip(gs).map(|(p, g)| dst(p, g)).sum()
-        ps.iter().zip(gs).map(|(p, g)| dst(p, g)).max().unwrap()
+
+        // This is the "Dijkstra fallback". Never finishes.
+        // 1
+
+        // max() seem to return the correct results for input-test.txt, but it never
+        // finishes for the real inputs.
+        // ps.iter().zip(gs).map(|(p, g)| dst(p, g)).max().unwrap()
+
+        // Nuclear option is to run a_star on each robot position and take that max.
+        // This yields the correct results, but at what cost.
+        ps.iter()
+            .zip(gs)
+            .map(|(p, g)| {
+                let key = (p.clone(), g.clone());
+                if !cache.contains_key(&key) {
+                    cache.insert(key.clone(), a_star(p, g, grid));
+                }
+                *cache.get(&key).unwrap()
+            })
+            .max()
+            .unwrap()
     }
 
     fn count_steps(
@@ -125,12 +151,16 @@ fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
         }
     }
 
+    let mut cache = HashMap::new();
+
     let mut open: HashSet<Vec<Pos>> = HashSet::from([starts.clone()]);
 
     let mut g_score = HashMap::from([(starts.clone(), 0usize)]);
-    let mut f_score = HashMap::from([(starts.clone(), h(starts, goals))]);
+    let mut f_score = HashMap::from([(starts.clone(), h(starts, goals, grid, &mut cache))]);
 
     let mut came_from = HashMap::new();
+
+    let mut seen = HashSet::new();
 
     while !open.is_empty() {
         let current = open
@@ -140,17 +170,16 @@ fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
             .clone();
 
         if &current == goals {
-            // println!("Found!");
             return count_steps(&current, starts, &came_from);
         }
 
         open.remove(&current);
 
-        // for n in neighbors(&current) {
-        //     let nc = *grid.get(&n).unwrap_or(&'#');
-        //     if nc == '#' {
-        //         continue;
-        //     }
+        if seen.contains(&current) {
+            continue;
+        }
+        seen.insert(current.clone());
+
         for delta in neighbor_deltas() {
             let mut ns = Vec::new();
             for r in current.iter() {
@@ -167,7 +196,7 @@ fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
                 .unwrap_or(&usize::MAX)
                 .saturating_add(1);
 
-            let hn = h(&ns, &goals);
+            let hn = h(&ns, &goals, grid, &mut cache);
             if tent_score < *g_score.get(&ns).unwrap_or(&usize::MAX) {
                 // Count steps.
                 came_from.insert(ns.clone(), current.clone());
@@ -180,85 +209,26 @@ fn multi_a_star(starts: &Vec<Pos>, goals: &Vec<Pos>, grid: &Grid) -> usize {
     0
 }
 
-fn search(start: &Pos, g: &Grid) -> i32 {
-    // pos, seen, steps.
-    let mut q = VecDeque::from([(start.clone(), HashSet::<Pos>::new(), 0)]);
-    while !q.is_empty() {
-        let (pos, mut seen, steps) = q.pop_front().unwrap();
-
-        let c = *g.get(&pos).unwrap_or(&'#');
-
-        if c == '#' || seen.contains(&pos) {
-            continue;
-        } else if c == 'S' {
-            return steps;
-        }
-        seen.insert(pos);
-
-        for n in neighbors(&pos) {
-            q.push_back((n, seen.clone(), steps + 1));
-        }
-    }
-    panic!("Not found!")
-}
-
-fn multisearch(starten: &Vec<Pos>, g: &Grid) -> usize {
-    let mut q = VecDeque::from([(starten.clone(), HashSet::<Vec<Pos>>::new(), 0)]);
-    while !q.is_empty() {
-        let (pos, mut seen, steps) = q.pop_front().unwrap();
-        // dbg!(&pos, seen.len());
-
-        let cs: Vec<char> = pos.iter().map(|p| *g.get(p).unwrap_or(&'#')).collect();
-
-        if seen.contains(&pos) {
-            println!("Contains! {cs:?}");
-            continue;
-        } else if cs.iter().all(|c| *c == 'S') {
-            return steps;
-        }
-        seen.insert(pos.clone());
-
-        for delta in neighbor_deltas() {
-            let mut new_robots = Vec::new();
-            for r in pos.iter() {
-                match (r + delta, *g.get(&(r + delta)).unwrap_or(&'#')) {
-                    // Blocked, use last pos.
-                    (_, '#') => new_robots.push(r.clone()),
-                    (new_r, _) => new_robots.push(new_r),
-                    _ => panic!(),
-                }
-            }
-            q.push_back((new_robots, seen.clone(), steps + 1));
-        }
-    }
-    panic!("Not found!")
-}
-
 fn main() {
     let filename = std::env::args().nth(1).unwrap();
     let contents = std::fs::read_to_string(&filename).unwrap();
 
-    // let mut prod: usize = 1;
-    // for blk in contents.split("\n\n") {
-    //     let (g, robots, goals) = parse_grid(blk);
-    //     let sum = robots
-    //         .iter()
-    //         .zip(goals)
-    //         .map(|(r, goal)| a_star(r, &goal, &g))
-    //         .sum::<usize>();
-    //     prod *= sum as usize;
-    // }
-
-    let mut prod: usize = 1;
+    let mut prod_pt1: usize = 1;
+    let mut prod_pt2: usize = 1;
     for blk in contents.split("\n\n").skip(0) {
         let (g, robots, goals) = parse_grid(blk);
-        // let steps = multisearch(&robots, &g);
-        let steps = multi_a_star(&robots, &goals, &g);
-        println!("Steps: {steps}");
-        // return;
-        // let sum = robots.iter().map(|r| search(r, &g)).sum::<i32>();
-        // prod *= sum as usize;
+        let steps_pt1 = robots
+            .iter()
+            .zip(&goals)
+            .map(|(r, goal)| a_star(r, &goal, &g))
+            .sum::<usize>();
+        dbg!(steps_pt1);
+        let steps_pt2 = multi_a_star(&robots, &goals, &g);
+        dbg!(steps_pt2);
+        prod_pt1 *= steps_pt1;
+        prod_pt2 *= steps_pt2;
     }
 
-    // println!("{}", prod);
+    println!("{}", prod_pt1);
+    println!("{}", prod_pt2);
 }
